@@ -2,7 +2,7 @@
 //   GET    /api/documents/:id[?download]  -> file bytes
 //   DELETE /api/documents/:id             -> { ok } (archive, never unlink)
 import { json } from '@sveltejs/kit';
-import { assertConfigured, sessionCallKw } from '$lib/server/odoo.js';
+import { adminExecute, assertConfigured, sessionCallKw } from '$lib/server/odoo.js';
 import { requireDocsUser } from '$lib/server/auth.js';
 import { clearSessionCookie, refreshSessionCookie } from '$lib/server/session.js';
 
@@ -44,12 +44,12 @@ export async function GET({ params, cookies, url }) {
 }
 
 // Rename and/or change sharing. Same model for files and folders.
-//   PATCH { name?, access_internal? }  -> { ok }
+//   PATCH { name?, access_internal?, folder_id?, tags? }  -> { ok }
 export async function PATCH({ params, request, cookies }) {
 	try {
 		assertConfigured();
 		const { sid, ctx } = await requireDocsUser(cookies);
-		const { name, access_internal, folder_id } = await request.json();
+		const { name, access_internal, folder_id, tags } = await request.json();
 		const vals = {};
 		if (name !== undefined) {
 			if (!name?.trim()) return json({ ok: false, error: 'name required' }, { status: 400 });
@@ -64,6 +64,18 @@ export async function PATCH({ params, request, cookies }) {
 		// Move to another folder (drag-and-drop). null/false/'root' -> My Drive root.
 		if (folder_id !== undefined) {
 			vals.folder_id = folder_id && folder_id !== 'root' ? Number(folder_id) : false;
+		}
+		// Tags by name: find or create. Plain docs users can't create documents.tag,
+		// so creation goes through admin; the document write below stays as the user.
+		if (tags !== undefined) {
+			if (!Array.isArray(tags)) return json({ ok: false, error: 'tags must be a list' }, { status: 400 });
+			const names = [...new Set(tags.map((t) => String(t).trim()).filter(Boolean))];
+			const ids = [];
+			for (const n of names) {
+				const [found] = await adminExecute('documents.tag', 'search', [[['name', '=', n]]], { limit: 1 });
+				ids.push(found ?? (await adminExecute('documents.tag', 'create', [{ name: n }])));
+			}
+			vals.tag_ids = [[6, 0, ids]];
 		}
 		if (!Object.keys(vals).length) return json({ ok: false, error: 'nothing to update' }, { status: 400 });
 		await userCall(cookies, sid, ctx, 'documents.document', 'write', [[Number(params.id)], vals]);

@@ -1,5 +1,6 @@
 // Files inside an Odoo Documents folder.
 //   GET  ?folderId=N                              -> { ok, files: [...] }
+//   GET  ?q=text                                  -> files anywhere matching name or tag
 //   POST { folderId, name, mimetype, dataBase64 } -> { ok, id }
 // Note: JSON body through Vercel serverless caps uploads around ~4MB.
 import { json } from '@sveltejs/kit';
@@ -24,14 +25,27 @@ export async function GET({ url, cookies }) {
 		assertConfigured();
 		const { sid, ctx } = await requireDocsUser(cookies);
 		const raw = url.searchParams.get('folderId');
+		const q = url.searchParams.get('q')?.trim();
 		// 'root' (or missing) -> my own files sitting directly in My Drive (no folder).
 		const isRoot = !raw || raw === 'root';
-		const domain = isRoot
+		// Search spans every folder; record rules limit it to files the user can see.
+		const domain = q
+			? [['type', '=', 'binary'], ['active', '=', true], '|', ['name', 'ilike', q], ['tag_ids.name', 'ilike', q]]
+			: isRoot
 			? [['type', '=', 'binary'], ['folder_id', '=', false], ['create_uid', '=', ctx.uid], ['active', '=', true]]
 			: [['type', '=', 'binary'], ['folder_id', '=', Number(raw)], ['active', '=', true]];
 		const rows = await userCall(cookies, sid, ctx, 'documents.document', 'search_read', [
 			domain
-		], { fields: ['name', 'mimetype', 'file_size', 'create_date', 'owner_id'], order: 'name' });
+		], {
+			fields: ['name', 'mimetype', 'file_size', 'create_date', 'owner_id', 'tag_ids', 'folder_id'],
+			order: 'name',
+			...(q && { limit: 100 })
+		});
+		const tagIds = [...new Set(rows.flatMap((r) => r.tag_ids || []))];
+		const tags = tagIds.length
+			? await userCall(cookies, sid, ctx, 'documents.tag', 'read', [tagIds, ['name']])
+			: [];
+		const tagName = Object.fromEntries(tags.map((t) => [t.id, t.name]));
 		return json({
 			ok: true,
 			files: rows.map((r) => ({
@@ -40,7 +54,9 @@ export async function GET({ url, cookies }) {
 				mimetype: r.mimetype,
 				size: r.file_size,
 				date: r.create_date,
-				owner: r.owner_id?.[1] ?? null
+				owner: r.owner_id?.[1] ?? null,
+				folder: r.folder_id?.[1] ?? null,
+				tags: (r.tag_ids || []).map((id) => tagName[id]).filter(Boolean)
 			}))
 		});
 	} catch (e) {

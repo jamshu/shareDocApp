@@ -22,7 +22,10 @@
 		Film,
 		Music,
 		Paperclip,
-		File as FileIc
+		File as FileIc,
+		Search,
+		X,
+		Tag
 	} from 'lucide-svelte';
 
 	let folders = $state([]); // flat: { id, name, parentId }
@@ -42,6 +45,12 @@
 	let renameValue = $state('');
 	let renameSaving = $state(false);
 	let deleting = $state(null); // file pending delete confirmation
+	let tagging = $state(null); // file whose tags are being edited
+	let tagsValue = $state('');
+	let tagsSaving = $state(false);
+	let query = $state('');
+	let results = $state([]);
+	let searching = $state(false);
 
 	let children = $derived(folders.filter((f) => f.parentId === currentId));
 	let myFolders = $derived(children.filter((f) => !f.shared)); // private = My Drive
@@ -88,6 +97,62 @@
 			error = e.message;
 		} finally {
 			filesLoading = false;
+		}
+	}
+
+	let searchSeq = 0; // drop out-of-order responses from stale searches
+	let searchTimer;
+	function onSearchInput() {
+		clearTimeout(searchTimer);
+		searchTimer = setTimeout(search, 300);
+	}
+
+	async function search() {
+		const q = query.trim();
+		const seq = ++searchSeq;
+		if (!q) {
+			results = [];
+			searching = false;
+			return;
+		}
+		searching = true;
+		try {
+			const found = (await api(`/api/documents?q=${encodeURIComponent(q)}`)).files;
+			if (seq === searchSeq) results = found;
+		} catch (e) {
+			if (seq === searchSeq) toast.error(e.message);
+		} finally {
+			if (seq === searchSeq) searching = false;
+		}
+	}
+
+	function clearSearch() {
+		query = '';
+		search();
+	}
+
+	function editTags(f) {
+		tagging = f;
+		tagsValue = (f.tags || []).join(', ');
+	}
+
+	async function submitTags() {
+		if (!tagging) return;
+		const tags = [...new Set(tagsValue.split(',').map((t) => t.trim()).filter(Boolean))];
+		tagsSaving = true;
+		try {
+			await api(`/api/documents/${tagging.id}`, {
+				method: 'PATCH',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ tags })
+			});
+			tagging.tags = tags;
+			tagging = null;
+			toast.success('Tags saved');
+		} catch (e) {
+			toast.error(e.message);
+		} finally {
+			tagsSaving = false;
 		}
 	}
 
@@ -267,6 +332,21 @@
 	</div>
 </div>
 
+<div class="search">
+	<Search size={17} class="search-ic" />
+	<input
+		class="input"
+		type="search"
+		placeholder="Search files by name or tag…"
+		bind:value={query}
+		oninput={onSearchInput}
+	/>
+	{#if query}
+		<button class="clear" aria-label="Clear search" onclick={clearSearch}><X size={15} /></button>
+	{/if}
+</div>
+
+{#if !query.trim()}
 <nav class="crumbs" aria-label="Breadcrumb">
 	<button
 		class="crumb"
@@ -289,6 +369,7 @@
 		>{c.name}</button>
 	{/each}
 </nav>
+{/if}
 
 {#if error}<p class="error-text">{error}</p>{/if}
 
@@ -350,7 +431,10 @@
 			<span class="file-ic"><Icon size={18} /></span>
 			<span class="file-info">
 				<span class="file-name">{f.name}</span>
-				<span class="file-meta mono">{fmtSize(f.size)} · {fmtDate(f.date)}{f.owner ? ` · ${f.owner}` : ''}</span>
+				<span class="file-meta mono">{fmtSize(f.size)} · {fmtDate(f.date)}{f.owner ? ` · ${f.owner}` : ''}{query.trim() ? ` · ${f.folder ?? 'My Drive'}` : ''}</span>
+				{#if f.tags?.length}
+					<span class="tags">{#each f.tags as t}<span class="chip">{t}</span>{/each}</span>
+				{/if}
 			</span>
 		</button>
 		<button class="row-btn" title="Download" aria-label="Download" onclick={() => download(f)}><Download size={16} /></button>
@@ -366,6 +450,7 @@
 			{#if menuId === `f:${f.id}`}
 				<div class="menu" role="menu">
 					<button class="menu-item" onclick={(e) => { e.stopPropagation(); menuId = null; rename(f); }}><Pencil size={15} /> Rename</button>
+					<button class="menu-item" onclick={(e) => { e.stopPropagation(); menuId = null; editTags(f); }}><Tag size={15} /> Tags</button>
 					<button class="menu-item menu-item--danger" onclick={(e) => { e.stopPropagation(); menuId = null; deleting = f; }}><Trash2 size={15} /> Delete</button>
 				</div>
 			{/if}
@@ -389,7 +474,17 @@
 	</div>
 {/snippet}
 
-{#if loading}
+{#if query.trim()}
+	{#if searching && !results.length}
+		{@render fileSkeletons()}
+	{:else if results.length}
+		<div class="file-list">
+			{#each results as f (f.id)}{@render fileRow(f)}{/each}
+		</div>
+	{:else}
+		<p class="muted">No files match “{query.trim()}”.</p>
+	{/if}
+{:else if loading}
 	{@render folderSkeletons()}
 	{@render fileSkeletons()}
 {:else if currentId}
@@ -474,6 +569,23 @@
 	</div>
 </Modal>
 
+<Modal bind:open={() => !!tagging, (v) => { if (!v) tagging = null; }} title="Tags">
+	<!-- svelte-ignore a11y_autofocus -->
+	<input
+		class="input"
+		placeholder="Comma separated, e.g. invoice, 2026"
+		bind:value={tagsValue}
+		autofocus
+		onkeydown={(e) => e.key === 'Enter' && submitTags()}
+	/>
+	<div class="modal-actions">
+		<button class="btn btn--secondary" onclick={() => (tagging = null)}>Cancel</button>
+		<button class="btn btn--primary" disabled={tagsSaving} onclick={submitTags}>
+			{tagsSaving ? 'Saving…' : 'Save'}
+		</button>
+	</div>
+</Modal>
+
 <Modal bind:open={() => !!deleting, (v) => { if (!v) deleting = null; }} title="Delete file">
 	<p>Delete <strong>{deleting?.name}</strong>?</p>
 	<div class="modal-actions">
@@ -489,6 +601,42 @@
 />
 
 <style>
+	.search {
+		position: relative;
+		margin-bottom: var(--space-3);
+	}
+	.search :global(.search-ic) {
+		position: absolute;
+		left: 12px;
+		top: 50%;
+		transform: translateY(-50%);
+		color: var(--text-faint);
+		pointer-events: none;
+	}
+	.search .input {
+		padding-left: 38px;
+		padding-right: 34px;
+	}
+	.clear {
+		position: absolute;
+		right: 8px;
+		top: 50%;
+		transform: translateY(-50%);
+		display: inline-flex;
+		padding: 4px;
+		border-radius: 6px;
+		color: var(--text-faint);
+	}
+	.clear:hover {
+		background: var(--surface-2);
+		color: var(--text);
+	}
+	.tags {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+		margin-top: 2px;
+	}
 	.drop-zone {
 		position: relative;
 		border: 2px dashed transparent;
