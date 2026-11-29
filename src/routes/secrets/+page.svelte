@@ -4,23 +4,24 @@
 	import { toast } from '$lib/toast.js';
 	import ConfirmButton from '$lib/components/ConfirmButton.svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
-	import { Plus, Copy, Eye, EyeOff, KeyRound } from 'lucide-svelte';
+	import { Plus, Copy, Eye, EyeOff, KeyRound, X } from 'lucide-svelte';
 
 	let secrets = $state([]);
 	let loading = $state(true);
 	let error = $state('');
 	let q = $state('');
-	let revealed = $state({}); // id -> decrypted value (only while shown)
+	let revealed = $state({}); // id -> decrypted { value, fields } (only while shown)
 
 	let name = $state('');
 	let value = $state('');
 	let tags = $state('');
+	let fields = $state([]); // [{ key, value }]
 	let saving = $state(false);
 
 	const filtered = $derived.by(() => {
 		const words = q.toLowerCase().split(/\s+/).filter(Boolean);
 		return secrets.filter((s) => {
-			const hay = `${s.name} ${s.tags.join(' ')}`.toLowerCase();
+			const hay = `${s.name} ${s.tags.join(' ')} ${s.fieldKeys.join(' ')}`.toLowerCase();
 			return words.every((w) => hay.includes(w));
 		});
 	});
@@ -45,6 +46,15 @@
 		}
 	});
 
+	async function copyText(text) {
+		try {
+			await navigator.clipboard.writeText(text);
+			toast.success('Copied');
+		} catch {
+			toast.error('Copy failed');
+		}
+	}
+
 	async function copy(s) {
 		try {
 			// Safari needs the clipboard write tied to the click, so hand it a promise
@@ -66,7 +76,8 @@
 			return;
 		}
 		try {
-			revealed[s.id] = (await api(`/${s.id}`)).value;
+			const { value, fields } = await api(`/${s.id}`);
+			revealed[s.id] = { value, fields };
 		} catch (e) {
 			toast.error(e.message);
 		}
@@ -93,9 +104,10 @@
 			await api('', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ name, value, tags: tags.split(',') })
+				body: JSON.stringify({ name, value, tags: tags.split(','), fields })
 			});
 			name = value = tags = '';
+			fields = [];
 			await load();
 			toast.success('Secret stored (encrypted)');
 		} catch (err) {
@@ -115,6 +127,14 @@
 	<input class="input" placeholder="Name (e.g. OpenAI API key)" bind:value={name} />
 	<input class="input" type="password" placeholder="Secret value" bind:value={value} autocomplete="new-password" />
 	<input class="input" placeholder="Tags, comma separated (optional)" bind:value={tags} />
+	{#each fields as f, i}
+		<div class="field-row">
+			<input class="input" placeholder="Field (e.g. username)" bind:value={f.key} />
+			<input class="input" type="password" placeholder="Value" bind:value={f.value} autocomplete="new-password" />
+			<button type="button" class="btn btn--sm" onclick={() => fields.splice(i, 1)} title="Remove field" aria-label="Remove field"><X size={15} /></button>
+		</div>
+	{/each}
+	<button type="button" class="btn" onclick={() => fields.push({ key: '', value: '' })}><Plus size={16} /> Field</button>
 	<button class="btn btn--primary" disabled={saving}><Plus size={16} /> {saving ? 'Saving…' : 'Store'}</button>
 </form>
 
@@ -133,7 +153,17 @@
 				{#if s.tags.length}
 					<div class="tags">{#each s.tags as t}<span class="chip">{t}</span>{/each}</div>
 				{/if}
-				{#if revealed[s.id] != null}<code class="value">{revealed[s.id]}</code>{/if}
+				{#if revealed[s.id] != null}
+					<code class="value">{revealed[s.id].value}</code>
+					{#each Object.entries(revealed[s.id].fields) as [k, v]}
+						<div class="field">
+							<span class="muted">{k}:</span> <code>{v}</code>
+							<button class="btn btn--sm" onclick={() => copyText(v)} title="Copy {k}" aria-label="Copy {k}"><Copy size={13} /></button>
+						</div>
+					{/each}
+				{:else if s.fieldKeys.length}
+					<div class="muted field-keys">{s.fieldKeys.join(' · ')}</div>
+				{/if}
 			</div>
 			<div class="actions">
 				<button class="btn btn--sm" onclick={() => copy(s)} title="Copy" aria-label="Copy {s.name}"><Copy size={15} /></button>
@@ -161,6 +191,27 @@
 	}
 	.new-secret .input {
 		flex: 1 1 200px;
+	}
+	.field-row {
+		display: flex;
+		gap: var(--space-2);
+		flex: 1 1 100%;
+	}
+	.field-row .input {
+		flex: 1 1 0;
+		min-width: 0;
+	}
+	.field {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		margin-top: 4px;
+		font-size: var(--fs-sm);
+		overflow-wrap: anywhere;
+	}
+	.field-keys {
+		margin-top: 4px;
+		font-size: var(--fs-sm);
 	}
 	.search {
 		width: 100%;

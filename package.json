@@ -6,6 +6,7 @@
 	"scripts": {
 		"dev": "vite dev",
 		"setup:odoo": "node --env-file=.env scripts/setup-odoo.js",
+		"setup:secrets": "node --env-file=.env scripts/setup-secrets.js",
 		"build": "vite build",
 		"preview": "vite preview",
 		"deploy": "vite build && wrangler deploy",

@@ -1,8 +1,8 @@
-// One secret: GET -> { ok, value } (decrypted, never cached) ; DELETE -> { ok }
+// One secret: GET -> { ok, value, fields } (decrypted, never cached) ; DELETE -> { ok }
 import { json } from '@sveltejs/kit';
 import { requireDocsUser } from '$lib/server/auth.js';
 import { clearSessionCookie } from '$lib/server/session.js';
-import { assertSecretsConfigured, getSecretValue, deleteSecret } from '$lib/server/secrets.js';
+import { assertSecretsConfigured, getSecret, deleteSecret } from '$lib/server/secrets.js';
 
 export const prerender = false;
 
@@ -15,8 +15,8 @@ export async function GET({ params, cookies }) {
 	try {
 		assertSecretsConfigured();
 		await requireDocsUser(cookies);
-		const value = await getSecretValue(Number(params.id));
-		return json({ ok: true, value }, { headers: { 'Cache-Control': 'no-store' } });
+		const { value, fields } = await getSecret(Number(params.id));
+		return json({ ok: true, value, fields }, { headers: { 'Cache-Control': 'no-store' } });
 	} catch (e) {
 		return fail(cookies, e);
 	}

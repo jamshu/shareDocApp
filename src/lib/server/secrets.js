@@ -46,9 +46,9 @@ async function execute(model, method, args = [], kwargs = {}) {
 
 const key = () => env.SECRETS_ENCRYPTION_KEY;
 
-/** All secrets as { id, name, tags[] } — never the values. */
+/** All secrets as { id, name, tags[], fieldKeys[] } — never the values. */
 export async function listSecrets() {
-	const rows = await execute(MODEL, 'search_read', [[]], { fields: ['x_name', 'x_studio_tag_ids'] });
+	const rows = await execute(MODEL, 'search_read', [[]], { fields: ['x_name', 'x_studio_tag_ids', 'x_studio_custom_fields'] });
 	const tagIds = [...new Set(rows.flatMap((r) => r.x_studio_tag_ids || []))];
 	const tags = tagIds.length ? await execute(TAG_MODEL, 'read', [tagIds], { fields: ['x_name'] }) : [];
 	const tagName = Object.fromEntries(tags.map((t) => [t.id, t.x_name]));
@@ -59,26 +59,37 @@ export async function listSecrets() {
 		if (name.startsWith('gAAAAA')) {
 			try { name = await decrypt(name, key()); } catch { /* leave as-is */ }
 		}
-		out.push({ id: r.id, name, tags: (r.x_studio_tag_ids || []).map((id) => tagName[id]).filter(Boolean) });
+		out.push({
+			id: r.id,
+			name,
+			tags: (r.x_studio_tag_ids || []).map((id) => tagName[id]).filter(Boolean),
+			fieldKeys: Object.keys(r.x_studio_custom_fields || {})
+		});
 	}
 	return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export async function getSecretValue(id) {
-	const [r] = await execute(MODEL, 'read', [[id]], { fields: ['x_studio_secret'] });
+/** Decrypted { value, fields: { key: value } }. */
+export async function getSecret(id) {
+	const [r] = await execute(MODEL, 'read', [[id]], { fields: ['x_studio_secret', 'x_studio_custom_fields'] });
 	if (!r) { const e = new Error('Secret not found'); e.status = 404; throw e; }
-	return decrypt(r.x_studio_secret, key());
+	const fields = {};
+	for (const [k, v] of Object.entries(r.x_studio_custom_fields || {})) fields[k] = await decrypt(v, key());
+	return { value: await decrypt(r.x_studio_secret, key()), fields };
 }
 
-export async function storeSecret(name, value, tagNames = []) {
+export async function storeSecret(name, value, tagNames = [], fields = {}) {
 	const names = tagNames.length ? tagNames : ['uncategorized'];
 	const tagIds = [];
 	for (const n of names) {
 		const [found] = await execute(TAG_MODEL, 'search', [[['x_name', '=', n]]], { limit: 1 });
 		tagIds.push(found ?? (await execute(TAG_MODEL, 'create', [{ x_name: n }])));
 	}
+	const custom = {};
+	for (const [k, v] of Object.entries(fields)) custom[k] = await encrypt(v, key());
 	return execute(MODEL, 'create', [{
 		x_name: name,
+		x_studio_custom_fields: Object.keys(custom).length ? custom : false,
 		x_studio_secret: await encrypt(value, key()),
 		x_studio_tag_ids: [[6, 0, tagIds]]
 	}]);
