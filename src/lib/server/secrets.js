@@ -78,21 +78,34 @@ export async function getSecret(id) {
 	return { value: await decrypt(r.x_studio_secret, key()), fields };
 }
 
-export async function storeSecret(name, value, tagNames = [], fields = {}) {
+/** [{ key, value }] from the client -> { key: fernet(value) }, or false when empty. */
+async function encodeFields(list) {
+	const out = {};
+	for (const f of Array.isArray(list) ? list : []) {
+		const k = String(f?.key ?? '').trim();
+		if (k && f.value != null && f.value !== '') out[k] = await encrypt(String(f.value), key());
+	}
+	return Object.keys(out).length ? out : false;
+}
+
+export async function storeSecret(name, value, tagNames = [], fields = []) {
 	const names = tagNames.length ? tagNames : ['uncategorized'];
 	const tagIds = [];
 	for (const n of names) {
 		const [found] = await execute(TAG_MODEL, 'search', [[['x_name', '=', n]]], { limit: 1 });
 		tagIds.push(found ?? (await execute(TAG_MODEL, 'create', [{ x_name: n }])));
 	}
-	const custom = {};
-	for (const [k, v] of Object.entries(fields)) custom[k] = await encrypt(v, key());
 	return execute(MODEL, 'create', [{
 		x_name: name,
-		x_studio_custom_fields: Object.keys(custom).length ? custom : false,
+		x_studio_custom_fields: await encodeFields(fields),
 		x_studio_secret: await encrypt(value, key()),
 		x_studio_tag_ids: [[6, 0, tagIds]]
 	}]);
+}
+
+/** Replace all custom fields of a secret. */
+export async function updateSecretFields(id, fields) {
+	return execute(MODEL, 'write', [[id], { x_studio_custom_fields: await encodeFields(fields) }]);
 }
 
 export async function deleteSecret(id) {

@@ -4,7 +4,7 @@
 	import { toast } from '$lib/toast.js';
 	import ConfirmButton from '$lib/components/ConfirmButton.svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
-	import { Plus, Copy, Eye, EyeOff, KeyRound, X } from 'lucide-svelte';
+	import { Plus, Copy, Eye, EyeOff, KeyRound, X, Pencil } from 'lucide-svelte';
 
 	let secrets = $state([]);
 	let loading = $state(true);
@@ -16,6 +16,7 @@
 	let value = $state('');
 	let tags = $state('');
 	let fields = $state([]); // [{ key, value }]
+	let editing = $state({}); // id -> [{ key, value }] while editing custom fields
 	let saving = $state(false);
 
 	const filtered = $derived.by(() => {
@@ -78,6 +79,33 @@
 		try {
 			const { value, fields } = await api(`/${s.id}`);
 			revealed[s.id] = { value, fields };
+		} catch (e) {
+			toast.error(e.message);
+		}
+	}
+
+	async function startEdit(s) {
+		try {
+			const { fields } = revealed[s.id] ?? (await api(`/${s.id}`));
+			editing[s.id] = Object.entries(fields).map(([key, value]) => ({ key, value }));
+			if (!editing[s.id].length) editing[s.id].push({ key: '', value: '' });
+		} catch (e) {
+			toast.error(e.message);
+		}
+	}
+
+	async function saveEdit(s) {
+		try {
+			await api(`/${s.id}`, {
+				method: 'PATCH',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ fields: editing[s.id] })
+			});
+			const { value, fields } = await api(`/${s.id}`);
+			s.fieldKeys = Object.keys(fields);
+			if (revealed[s.id] != null) revealed[s.id] = { value, fields };
+			delete editing[s.id];
+			toast.success('Fields saved (encrypted)');
 		} catch (e) {
 			toast.error(e.message);
 		}
@@ -153,7 +181,22 @@
 				{#if s.tags.length}
 					<div class="tags">{#each s.tags as t}<span class="chip">{t}</span>{/each}</div>
 				{/if}
-				{#if revealed[s.id] != null}
+				{#if editing[s.id]}
+					<div class="edit-fields">
+						{#each editing[s.id] as f, j}
+							<div class="field-row">
+								<input class="input" placeholder="Field (e.g. username)" bind:value={f.key} />
+								<input class="input" placeholder="Value" bind:value={f.value} autocomplete="off" />
+								<button type="button" class="btn btn--sm" onclick={() => editing[s.id].splice(j, 1)} title="Remove field" aria-label="Remove field"><X size={15} /></button>
+							</div>
+						{/each}
+						<div class="edit-actions">
+							<button class="btn btn--sm" onclick={() => editing[s.id].push({ key: '', value: '' })}><Plus size={14} /> Field</button>
+							<button class="btn btn--sm btn--primary" onclick={() => saveEdit(s)}>Save</button>
+							<button class="btn btn--sm" onclick={() => delete editing[s.id]}>Cancel</button>
+						</div>
+					</div>
+				{:else if revealed[s.id] != null}
 					<code class="value">{revealed[s.id].value}</code>
 					{#each Object.entries(revealed[s.id].fields) as [k, v]}
 						<div class="field">
@@ -170,6 +213,7 @@
 				<button class="btn btn--sm" onclick={() => toggle(s)} title="Show" aria-label="Show {s.name}">
 					{#if revealed[s.id] != null}<EyeOff size={15} />{:else}<Eye size={15} />{/if}
 				</button>
+				<button class="btn btn--sm" onclick={() => (editing[s.id] ? delete editing[s.id] : startEdit(s))} title="Edit fields" aria-label="Edit fields of {s.name}"><Pencil size={15} /></button>
 				<ConfirmButton label="Delete" confirmLabel="Sure?" onconfirm={() => remove(s)} />
 			</div>
 		</div>
@@ -208,6 +252,16 @@
 		margin-top: 4px;
 		font-size: var(--fs-sm);
 		overflow-wrap: anywhere;
+	}
+	.edit-fields {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+		margin-top: var(--space-2);
+	}
+	.edit-actions {
+		display: flex;
+		gap: var(--space-2);
 	}
 	.field-keys {
 		margin-top: 4px;

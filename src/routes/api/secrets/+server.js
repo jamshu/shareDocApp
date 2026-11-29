@@ -26,12 +26,7 @@ export async function POST({ request, cookies }) {
 		const { name, value, tags, fields } = await request.json();
 		if (!name?.trim() || !value) return json({ ok: false, error: 'name and value required' }, { status: 400 });
 		const tagNames = (Array.isArray(tags) ? tags : []).map((t) => String(t).trim().toLowerCase()).filter(Boolean);
-		const custom = {};
-		for (const f of Array.isArray(fields) ? fields : []) {
-			const k = String(f?.key ?? '').trim();
-			if (k && f.value != null && f.value !== '') custom[k] = String(f.value);
-		}
-		const id = await storeSecret(name.trim(), String(value), tagNames, custom);
+		const id = await storeSecret(name.trim(), String(value), tagNames, fields);
 		return json({ ok: true, id });
 	} catch (e) {
 		if (e?.status === 401) clearSessionCookie(cookies);
