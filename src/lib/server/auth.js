@@ -100,7 +100,22 @@ export async function requireTokenUser(token) {
 		e.status = 401;
 		throw e;
 	}
-	const uid = ids[0];
+	return gateDocsUid(ids[0]);
+}
+
+/** Telegram bot gate: res.users.x_studio_telegram_id (set by /link) -> user. */
+export async function requireTelegramUser(tgId) {
+	const ids = await adminExecute('res.users', 'search', [[['x_studio_telegram_id', '=', String(tgId)]]]);
+	if (!ids.length) {
+		const e = new Error('Not linked');
+		e.status = 401;
+		throw e;
+	}
+	return gateDocsUid(ids[0]);
+}
+
+/** Approval + Documents-company gate for cookie-less (admin-key) callers. */
+async function gateDocsUid(uid) {
 	const org = await getUserOrgInfo(uid);
 	if (org.status !== 'approved') {
 		const e = new Error('Account not approved');

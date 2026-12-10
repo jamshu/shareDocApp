@@ -123,6 +123,8 @@ async function main() {
 	await ensureField(usersModel, 'res.users', { name: 'x_studio_org_status', ttype: 'char' });
 	// Per-user bearer token for the iPhone/Siri upload shortcut (/api/inbox).
 	await ensureField(usersModel, 'res.users', { name: 'x_studio_upload_token', ttype: 'char' });
+	// Telegram user id linked via the bot's /link <upload token> (/api/telegram).
+	await ensureField(usersModel, 'res.users', { name: 'x_studio_telegram_id', ttype: 'char' });
 
 	/* ---- access rights (authorization is enforced in the app's /api proxy) ---- */
 	console.log('Access rights:');

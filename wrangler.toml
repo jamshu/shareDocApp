@@ -33,6 +33,7 @@ enabled = true
 
 # Secrets are NOT set here — use `wrangler secret put <NAME>` (or the dashboard).
 # Required: ODOO_URL, ODOO_DB, ODOO_USERNAME, ODOO_API_KEY, ODOO_MODEL
+# Telegram bot: TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET
 # Optional: DOCS_ALLOWED_COMPANY_IDS, VAPID_SUBJECT, VAPID_PRIVATE_KEY,
 #           PUBLIC_VAPID_PUBLIC_KEY (PUBLIC_ vars must ALSO be set as secrets —
 #           they're served at runtime via /_app/env.js from the Worker env).
