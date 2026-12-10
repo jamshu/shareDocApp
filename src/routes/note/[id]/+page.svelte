@@ -650,7 +650,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 	const MD_KEYS = {
 		b: { wrap: ['**', '**'] },
 		i: { wrap: ['*', '*'] },
-		e: { wrap: ['`', '`'] },
+		j: { wrap: ['`', '`'] }, // not E: Chrome extensions (Claude) own ⌘E
 		'&': { prefix: '1. ' }, // Shift+7
 		'*': { prefix: '- ' } // Shift+8
 	};
@@ -729,7 +729,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		{ wrap: ['**', '**'], label: 'B', title: 'Bold (⌘B)', style: 'font-weight:700' },
 		{ wrap: ['*', '*'], label: 'I', title: 'Italic (⌘I)', style: 'font-style:italic' },
 		{ wrap: ['~~', '~~'], label: 'S', title: 'Strikethrough', style: 'text-decoration:line-through' },
-		{ wrap: ['`', '`'], label: '`x`', title: 'Inline code (⌘E)' },
+		{ wrap: ['`', '`'], label: '`x`', title: 'Inline code (⌘J)' },
 		{ sep: true },
 		{ prefix: '# ', label: 'H1', title: 'Heading 1' },
 		{ prefix: '## ', label: 'H2', title: 'Heading 2' },
