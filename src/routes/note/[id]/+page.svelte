@@ -24,7 +24,7 @@
 	// note body: source in either markdown or html, rendered view for both.
 	// Mode inferred from content (html starts with '<'), switchable while editing.
 	let editing = $state(false);
-	let editorMode = $state('html'); // 'md' | 'html'
+	let editorMode = $state('md'); // 'md' | 'html'
 	let src = $state('');
 	let mdEl = $state(null); // markdown textarea, for toolbar syntax insertion
 	let bodyEl = $state(null); // contenteditable div (html mode)
@@ -250,7 +250,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 			const html = n.x_studio_notes || '';
 			// stored preference wins; fall back to content sniff (pre-field notes)
 			editorMode =
-				n.x_studio_editor_mode || (html.trim() && !/^\s*</.test(html) ? 'md' : 'html');
+				n.x_studio_editor_mode || (html.trim() && /^\s*</.test(html) ? 'html' : 'md');
 			// md notes saved before x_studio_notes_md existed only have the
 			// sanitizer-mangled html — turndown them back as a best effort
 			src = editorMode === 'md' ? n.x_studio_notes_md || sniffToMarkdown(html) : html;
@@ -830,10 +830,12 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		</div>
 	{/if}
 
+	<!-- svelte-ignore a11y_autofocus -->
 	<input
 		class="title-input"
 		value={note.x_name}
 		readonly={!canEdit}
+		autofocus={canEdit && !note.x_name}
 		oninput={(e) => scheduleSave({ x_name: e.target.value })}
 		placeholder="Note title"
 	/>

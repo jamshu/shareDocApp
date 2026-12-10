@@ -70,7 +70,8 @@
 	async function newNote() {
 		try {
 			const id = await odooClient.createRecord({
-				x_name: 'Untitled note',
+				x_name: '',
+				x_studio_editor_mode: 'md',
 				x_studio_date: new Date().toISOString().slice(0, 10),
 				x_studio_permission: 'owner_edit'
 			});
@@ -87,7 +88,7 @@
 	<div class="note-grid">
 		{#each items as n, i (n.id)}
 			<a class="card card--interactive note-card fade-in" style="--fade-delay: {i * 0.04}s" href="{base}/note/{n.id}">
-				<h3>{n.x_name}</h3>
+				<h3>{n.x_name || 'Untitled'}</h3>
 				<div class="note-meta">
 					<span class="mono">{fmtDate(n.x_studio_date)}</span>
 					{#if n.create_uid?.[0] !== $user?.uid}
