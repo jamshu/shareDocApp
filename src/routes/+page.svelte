@@ -14,7 +14,19 @@
 	let query = $state('');
 	let sort = $state('recent'); // recent | name
 
-	const FIELDS = ['x_name', 'x_studio_date', 'x_studio_permission', 'create_uid', 'write_date'];
+	const FIELDS = ['x_name', 'x_studio_notes', 'x_studio_date', 'x_studio_permission', 'create_uid', 'write_date'];
+
+	// plain-text snippet of the rendered body for the card preview
+	const preview = (html) =>
+		String(html || '')
+			.replace(/<[^>]*>/g, ' ')
+			.replace(/&nbsp;/g, ' ')
+			.replace(/&amp;/g, '&')
+			.replace(/&lt;/g, '<')
+			.replace(/&gt;/g, '>')
+			.replace(/\s+/g, ' ')
+			.trim()
+			.slice(0, 200);
 
 	let mine = $derived(notes.filter((n) => n.create_uid?.[0] === $user?.uid));
 	let shared = $derived(notes.filter((n) => n.create_uid?.[0] !== $user?.uid));
@@ -87,8 +99,10 @@
 {#snippet noteList(items)}
 	<div class="note-grid">
 		{#each items as n, i (n.id)}
+			{@const text = preview(n.x_studio_notes)}
 			<a class="card card--interactive note-card fade-in" style="--fade-delay: {i * 0.04}s" href="{base}/note/{n.id}">
-				<h3>{n.x_name || 'Untitled'}</h3>
+				<h3 class:untitled={!n.x_name}>{n.x_name || text.slice(0, 60) || 'Untitled'}</h3>
+				{#if text && n.x_name}<p class="preview">{text}</p>{/if}
 				<div class="note-meta">
 					<span class="mono">{fmtDate(n.x_studio_date)}</span>
 					{#if n.create_uid?.[0] !== $user?.uid}
@@ -216,6 +230,20 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.note-card h3.untitled {
+		color: var(--text-dim);
+	}
+	.preview {
+		margin: calc(-1 * var(--space-2)) 0 var(--space-3);
+		font-size: var(--fs-sm);
+		color: var(--text-dim);
+		line-height: 1.45;
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
 	}
 	.note-meta {
 		display: flex;

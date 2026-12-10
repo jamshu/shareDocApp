@@ -1,14 +1,17 @@
 <script>
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { page } from '$app/stores';
-	import { goto } from '$app/navigation';
+	import { goto, beforeNavigate } from '$app/navigation';
 	import { base } from '$app/paths';
 	import { user } from '$lib/auth.js';
 	import { odooClient } from '$lib/odoo.js';
 	import ConfirmButton from '$lib/components/ConfirmButton.svelte';
 	import FileViewer from '$lib/components/FileViewer.svelte';
+	import Skeleton from '$lib/components/Skeleton.svelte';
 	import { toast } from '$lib/toast.js';
 	import { downloadBlob } from '$lib/download.js';
+	import { toggleWrap, toggleLinePrefix, indentLines, continueList, toggleTask, isUrl } from '$lib/md-edit.js';
+	import { ArrowLeft, Bell, Download, Share2 } from 'lucide-svelte';
 	import { marked } from 'marked';
 	import DOMPurify from 'dompurify';
 	import TurndownService from 'turndown';
@@ -24,6 +27,7 @@
 	// note body: source in either markdown or html, rendered view for both.
 	// Mode inferred from content (html starts with '<'), switchable while editing.
 	let editing = $state(false);
+	let preview = $state(false); // md editor: Write / Preview tab
 	let editorMode = $state('md'); // 'md' | 'html'
 	let src = $state('');
 	let mdEl = $state(null); // markdown textarea, for toolbar syntax insertion
@@ -72,6 +76,20 @@
 		src = to === 'md' ? htmlToMarkdown(src) : marked.parse(src);
 		editorMode = to;
 		saveBody();
+	}
+
+	async function startWriting() {
+		editing = true;
+		preview = false;
+		await tick();
+		(editorMode === 'md' ? mdEl : bodyEl)?.focus();
+	}
+
+	// Enter in the title jumps to the body, like any notes app
+	function titleKeydown(e) {
+		if (e.key !== 'Enter' || e.isComposing || !canEdit) return;
+		e.preventDefault();
+		startWriting();
 	}
 
 	// body edits always persist the mode too, so a reload restores the same editor.
@@ -132,13 +150,29 @@
 		}
 	}
 
+	// gfm task items render as disabled checkboxes; for md notes the editor can
+	// tick them straight from the view — flips the i-th "[ ]" in the source.
+	function enableTasks(el) {
+		el.querySelectorAll('input[type="checkbox"]').forEach((box, i) => {
+			if (box.dataset.task) return;
+			box.dataset.task = '1';
+			box.disabled = false;
+			box.addEventListener('change', () => {
+				src = toggleTask(src, i);
+				saveBody();
+			});
+		});
+	}
+
 	$effect(() => {
 		rendered; // re-decorate whenever the rendered html is replaced
-		if (mdViewEl) decorateCodeBlocks(mdViewEl);
+		if (!mdViewEl) return;
+		decorateCodeBlocks(mdViewEl);
+		if (canEdit && editorMode === 'md') enableTasks(mdViewEl);
 	});
 
-	// export panel
-	let exportOpen = $state(false);
+	let panel = $state(null); // share | rem | export — one open at a time
+	const togglePanel = (p) => (panel = panel === p ? null : p);
 	let exportComments = $state(true);
 
 	const getNoteMD = () => (editorMode === 'md' ? src : htmlToMarkdown(src));
@@ -157,7 +191,7 @@
 				.join('\n\n---\n\n');
 		}
 		downloadBlob(new Blob([md], { type: 'text/markdown' }), `${title}.md`);
-		exportOpen = false;
+		panel = null;
 	}
 
 	function exportPDF() {
@@ -197,18 +231,16 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		} else {
 			URL.revokeObjectURL(url);
 		}
-		exportOpen = false;
+		panel = null;
 	}
 
 	// share panel
-	let shareOpen = $state(false);
 	let orgUsers = $state([]);
 	let myGroups = $state([]);
 	let followerIds = $state([]);
 	let groupIds = $state([]);
 
 	// reminders (Odoo activities + scheduled messages via /api/reminders)
-	let remOpen = $state(false);
 	let reminders = $state([]);
 	let remActivities = $state([]);
 	let remAudience = $state([]);
@@ -254,6 +286,8 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 			// md notes saved before x_studio_notes_md existed only have the
 			// sanitizer-mangled html — turndown them back as a best effort
 			src = editorMode === 'md' ? n.x_studio_notes_md || sniffToMarkdown(html) : html;
+			// nothing to read yet — open straight into the editor
+			if (canEdit && !src.trim()) editing = true;
 			await Promise.all([loadComments(), loadShareData(), loadReminders()]);
 		} catch (e) {
 			error = e.message;
@@ -267,19 +301,54 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		pendingValues = { ...pendingValues, ...values };
 		syncState = 'saving';
 		clearTimeout(saveTimer);
-		saveTimer = setTimeout(async () => {
-			const vals = pendingValues;
-			pendingValues = {};
-			try {
-				await odooClient.updateRecord(noteId, vals);
-				syncState = 'saved';
-				setTimeout(() => { if (syncState === 'saved') syncState = 'idle'; }, 1500);
-			} catch (e) {
-				syncState = 'error';
-				error = e.message;
-			}
-		}, 700);
+		saveTimer = setTimeout(flushSave, 700);
 	}
+
+	async function flushSave() {
+		clearTimeout(saveTimer);
+		const vals = pendingValues;
+		pendingValues = {};
+		if (!Object.keys(vals).length) return;
+		try {
+			await odooClient.updateRecord(noteId, vals);
+			syncState = 'saved';
+			setTimeout(() => { if (syncState === 'saved') syncState = 'idle'; }, 1500);
+		} catch (e) {
+			syncState = 'error';
+			toast.error(e.message);
+		}
+	}
+
+	/* ── leaving the page ────────────────────────────────────────────── */
+	// "New note" creates the record up front; one left completely untouched is
+	// junk, so drop it on the way out instead of littering the list.
+	let leaving = false;
+	const isBlank = () =>
+		isOwner && !note.x_name?.trim() && !src.trim() && !comments.length &&
+		!followerIds.length && !groupIds.length && !reminders.length;
+
+	beforeNavigate((nav) => {
+		if (leaving || !note) return;
+		const pending = Object.keys(pendingValues).length > 0;
+		if (nav.type === 'leave') {
+			// tab close/reload: start the save and let the browser ask to stay
+			if (pending) { flushSave(); nav.cancel(); }
+			return;
+		}
+		// in-app nav: hold it until the write lands so the list isn't stale
+		let job = null;
+		if (isBlank()) {
+			clearTimeout(saveTimer);
+			pendingValues = {};
+			job = odooClient.deleteRecord(noteId).catch(() => {});
+		} else if (pending) {
+			job = flushSave();
+		}
+		if (!job || !nav.to) return;
+		nav.cancel();
+		leaving = true;
+		job.finally(() => goto(nav.to.url));
+	});
 
 	/* ── sharing ─────────────────────────────────────────────────────── */
 	async function loadShareData() {
@@ -354,7 +423,6 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 	async function addReminder() {
 		if (!remWhen || !remUserIds.length || remBusy) return;
 		remBusy = true;
-		error = '';
 		try {
 			const res = await fetch(`${base}/api/reminders`, {
 				method: 'POST',
@@ -376,14 +444,13 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 			remFreq = 'once';
 			await loadReminders();
 		} catch (e) {
-			error = e.message;
+			toast.error(e.message);
 		} finally {
 			remBusy = false;
 		}
 	}
 
 	async function markDone(activityId, undone = false) {
-		error = '';
 		try {
 			const res = await fetch(`${base}/api/reminders`, {
 				method: 'PATCH',
@@ -394,12 +461,11 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 			if (!d.ok) throw new Error(d.error || 'Failed to mark done');
 			await loadReminders();
 		} catch (e) {
-			error = e.message;
+			toast.error(e.message);
 		}
 	}
 
 	async function cancelReminder(messageId, series = false) {
-		error = '';
 		try {
 			const res = await fetch(`${base}/api/reminders`, {
 				method: 'DELETE',
@@ -410,7 +476,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 			if (!d.ok) throw new Error(d.error || 'Failed to cancel reminder');
 			await loadReminders();
 		} catch (e) {
-			error = e.message;
+			toast.error(e.message);
 		}
 	}
 
@@ -449,7 +515,6 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		e.preventDefault();
 		if (!commentText.trim() && !commentFiles?.length) return;
 		commenting = true;
-		error = '';
 		try {
 			const body = `<p>${esc(commentText.trim()).replace(/\n/g, '<br/>')}</p>`;
 			const id = await odooClient.createRecord(
@@ -470,7 +535,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 			commentFiles = null;
 			await loadComments();
 		} catch (err) {
-			error = err.message;
+			toast.error(err.message);
 		} finally {
 			commenting = false;
 		}
@@ -487,21 +552,22 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 
 	async function deleteNote() {
 		try {
+			clearTimeout(saveTimer);
 			await odooClient.deleteRecord(noteId);
+			leaving = true; // already gone — skip the flush/discard guard
 			goto(`${base}/`);
 		} catch (e) {
-			error = e.message;
+			toast.error(e.message);
 		}
 	}
 
 	async function deleteComment(id) {
-		error = '';
 		try {
 			await odooClient.deleteRecord(id, 'comments');
 			if (editingId === id) editingId = null;
 			await loadComments();
 		} catch (e) {
-			error = e.message;
+			toast.error(e.message);
 		}
 	}
 
@@ -514,7 +580,6 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		const text = editText.trim();
 		if (!text || savingEdit) return;
 		savingEdit = true;
-		error = '';
 		try {
 			const body = `<p>${esc(text).replace(/\n/g, '<br/>')}</p>`;
 			await odooClient.updateRecord(editingId, { x_studio_body: body }, 'comments');
@@ -522,7 +587,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 			editText = '';
 			await loadComments();
 		} catch (e) {
-			error = e.message;
+			toast.error(e.message);
 		} finally {
 			savingEdit = false;
 		}
@@ -558,25 +623,66 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 	};
 
 	/* ── markdown toolbar ────────────────────────────────────────────── */
-	// wrap: surrounds the selection; prefix: prepends each selected line
-	function insertMd({ wrap: [before, after] = ['', ''], prefix = '' } = {}) {
+	// apply a pure md-edit result to the textarea and restore its selection
+	function applyMd(r) {
 		const el = mdEl;
-		if (!el) return;
-		const start = el.selectionStart;
-		const end = el.selectionEnd;
-		const sel = src.slice(start, end) || 'text';
-		const insert = prefix
-			? sel
-					.split('\n')
-					.map((l) => prefix + l)
-					.join('\n')
-			: before + sel + after;
-		src = src.slice(0, start) + insert + src.slice(end);
+		if (!el || !r) return;
+		src = r.text;
 		saveBody();
 		requestAnimationFrame(() => {
 			el.focus();
-			el.setSelectionRange(start, start + insert.length);
+			el.setSelectionRange(r.start, r.end);
 		});
+	}
+
+	// wrap: toggles around the selection; prefix: toggles at each selected line's
+	// start; insert: plain text at the cursor
+	function insertMd({ wrap, prefix, insert }) {
+		const el = mdEl;
+		if (!el) return;
+		const s = el.selectionStart;
+		const e = el.selectionEnd;
+		if (wrap) applyMd(toggleWrap(src, s, e, wrap[0], wrap[1]));
+		else if (prefix) applyMd(toggleLinePrefix(src, s, e, prefix));
+		else if (insert) applyMd({ text: src.slice(0, s) + insert + src.slice(e), start: s + insert.length, end: s + insert.length });
+	}
+
+	const MD_KEYS = {
+		b: { wrap: ['**', '**'] },
+		i: { wrap: ['*', '*'] },
+		e: { wrap: ['`', '`'] },
+		'&': { prefix: '1. ' }, // Shift+7
+		'*': { prefix: '- ' } // Shift+8
+	};
+
+	function mdKeydown(ev) {
+		const el = mdEl;
+		const s = el.selectionStart;
+		const e = el.selectionEnd;
+		if (ev.metaKey || ev.ctrlKey) {
+			const k = ev.key.toLowerCase();
+			if (k === 'k') { ev.preventDefault(); addLink(); return; }
+			const t = MD_KEYS[k];
+			if (t) { ev.preventDefault(); insertMd(t); }
+			return;
+		}
+		if (ev.key === 'Tab') {
+			ev.preventDefault();
+			applyMd(indentLines(src, s, e, ev.shiftKey));
+		} else if (ev.key === 'Enter' && !ev.shiftKey && s === e && !ev.isComposing) {
+			const r = continueList(src, s);
+			if (r) { ev.preventDefault(); applyMd(r); }
+		}
+	}
+
+	// paste a URL over selected text → markdown link
+	function mdPaste(ev) {
+		const url = ev.clipboardData?.getData('text/plain') || '';
+		const s = mdEl.selectionStart;
+		const e = mdEl.selectionEnd;
+		if (s === e || !isUrl(url)) return;
+		ev.preventDefault();
+		applyMd(toggleWrap(src, s, e, '[', `](${url.trim()})`));
 	}
 
 	/* ── rich text (html) toolbar ────────────────────────────────────── */
@@ -620,10 +726,10 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 	];
 
 	const MD_TOOLBAR = [
-		{ wrap: ['**', '**'], label: 'B', title: 'Bold', style: 'font-weight:700' },
-		{ wrap: ['*', '*'], label: 'I', title: 'Italic', style: 'font-style:italic' },
+		{ wrap: ['**', '**'], label: 'B', title: 'Bold (⌘B)', style: 'font-weight:700' },
+		{ wrap: ['*', '*'], label: 'I', title: 'Italic (⌘I)', style: 'font-style:italic' },
 		{ wrap: ['~~', '~~'], label: 'S', title: 'Strikethrough', style: 'text-decoration:line-through' },
-		{ wrap: ['`', '`'], label: '`x`', title: 'Inline code' },
+		{ wrap: ['`', '`'], label: '`x`', title: 'Inline code (⌘E)' },
 		{ sep: true },
 		{ prefix: '# ', label: 'H1', title: 'Heading 1' },
 		{ prefix: '## ', label: 'H2', title: 'Heading 2' },
@@ -631,10 +737,12 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		{ sep: true },
 		{ prefix: '- ', label: '•', title: 'Bullet list' },
 		{ prefix: '1. ', label: '1.', title: 'Numbered list' },
+		{ prefix: '- [ ] ', label: '☐', title: 'Checklist' },
 		{ prefix: '> ', label: '❝', title: 'Quote' },
 		{ wrap: ['\n```\n', '\n```\n'], label: '</>', title: 'Code block' },
+		{ insert: '\n\n---\n\n', label: '—', title: 'Divider' },
 		{ sep: true },
-		{ link: true, label: '🔗', title: 'Insert link' }
+		{ link: true, label: '🔗', title: 'Insert link (⌘K)' }
 	];
 </script>
 
@@ -643,17 +751,35 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 	<a href="{base}/" class="btn" style="margin-top:12px;">← Back to notes</a>
 {:else if note}
 	<div class="head-row">
-		<a href="{base}/" class="btn btn--sm btn--ghost">←</a>
-		<span class="sync muted">
+		<a href="{base}/" class="btn btn--sm btn--ghost" aria-label="Back to notes" title="Back to notes"><ArrowLeft size={16} /></a>
+		<span class="sync muted" aria-live="polite">
 			{#if syncState === 'saving'}saving…{:else if syncState === 'saved'}saved ✓{:else if syncState === 'error'}save failed{/if}
 		</span>
-		<button class="btn btn--sm" onclick={() => (remOpen = !remOpen)}>
-			⏰ {remPending.length || ''}
+		<button
+			class="btn btn--sm {panel === 'rem' ? 'btn--primary' : ''}"
+			aria-label="Reminders"
+			title="Reminders"
+			aria-expanded={panel === 'rem'}
+			onclick={() => togglePanel('rem')}
+		>
+			<Bell size={15} /> {remPending.length || ''}
 		</button>
-		<button class="btn btn--sm btn--ghost" onclick={() => (exportOpen = !exportOpen)} title="Export note">↓</button>
+		<button
+			class="btn btn--sm {panel === 'export' ? 'btn--primary' : 'btn--ghost'}"
+			aria-label="Export note"
+			title="Export note"
+			aria-expanded={panel === 'export'}
+			onclick={() => togglePanel('export')}
+		><Download size={15} /></button>
 		{#if isOwner}
-			<button class="btn btn--sm" onclick={() => (shareOpen = !shareOpen)}>
-				Share ({followerIds.length + groupIds.length})
+			<button
+				class="btn btn--sm {panel === 'share' ? 'btn--primary' : ''}"
+				aria-label="Share"
+				title="Share"
+				aria-expanded={panel === 'share'}
+				onclick={() => togglePanel('share')}
+			>
+				<Share2 size={15} /> {followerIds.length + groupIds.length || ''}
 			</button>
 			<ConfirmButton onconfirm={deleteNote} />
 		{:else}
@@ -664,7 +790,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		{/if}
 	</div>
 
-	{#if shareOpen && isOwner}
+	{#if panel === 'share' && isOwner}
 		<div class="card share-panel fade-in">
 			<div class="label" style="margin-top:0;">Permission</div>
 			<select
@@ -704,7 +830,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		</div>
 	{/if}
 
-	{#if remOpen}
+	{#if panel === 'rem'}
 		<div class="card share-panel fade-in">
 			<div class="label" style="margin-top:0;">New reminder</div>
 			<div class="rem-form">
@@ -817,7 +943,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		</div>
 	{/if}
 
-	{#if exportOpen}
+	{#if panel === 'export'}
 		<div class="card share-panel fade-in">
 			<label class="muted" style="display:flex;align-items:center;gap:8px;cursor:pointer">
 				<input type="checkbox" bind:checked={exportComments} />
@@ -836,7 +962,8 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		value={note.x_name}
 		readonly={!canEdit}
 		autofocus={canEdit && !note.x_name}
-		oninput={(e) => scheduleSave({ x_name: e.target.value })}
+		oninput={(e) => { note.x_name = e.target.value; scheduleSave({ x_name: e.target.value }); }}
+		onkeydown={titleKeydown}
 		placeholder="Note title"
 	/>
 	<input
@@ -858,14 +985,27 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 					class="chip {editorMode === 'html' ? 'chip--accent' : ''}"
 					onclick={() => switchMode('html')}
 				>Rich text</button>
+				{#if editorMode === 'md'}
+					<span class="tabs" role="tablist" aria-label="Editor view">
+						<button role="tab" aria-selected={!preview} class:active={!preview} onclick={() => (preview = false)}>Write</button>
+						<button role="tab" aria-selected={preview} class:active={preview} onclick={() => (preview = true)}>Preview</button>
+					</span>
+				{/if}
 			{/if}
 			<span class="spacer"></span>
-			<button class="btn btn--sm {editing ? 'btn--primary' : ''}" onclick={() => (editing = !editing)}>
+			<button class="btn btn--sm {editing ? 'btn--primary' : ''}" onclick={() => { editing = !editing; preview = false; }}>
 				{editing ? '✓ Done' : '✏️ Edit'}
 			</button>
 		</div>
 	{/if}
-	{#if canEdit && editing}
+	{#if canEdit && editing && editorMode === 'md' && preview}
+		{#if src.trim()}
+			<!-- eslint-disable-next-line svelte/no-at-html-tags — sanitized with DOMPurify above -->
+			<div class="richtext md-view" bind:this={mdViewEl}>{@html rendered}</div>
+		{:else}
+			<div class="richtext md-view muted">Nothing to preview yet.</div>
+		{/if}
+	{:else if canEdit && editing}
 		<div class="toolbar card">
 			{#each editorMode === 'md' ? MD_TOOLBAR : HTML_TOOLBAR as t, i (editorMode + i)}
 				{#if t.sep}
@@ -895,8 +1035,10 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 				class="input md-input"
 				bind:this={mdEl}
 				bind:value={src}
-				placeholder="Write your note in markdown…"
+				placeholder="Write your note in markdown…  (⌘B bold · ⌘I italic · ⌘K link · Tab indent)"
 				oninput={saveBody}
+				onkeydown={mdKeydown}
+				onpaste={mdPaste}
 			></textarea>
 		{:else}
 			<div
@@ -911,9 +1053,11 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		<!-- eslint-disable-next-line svelte/no-at-html-tags — sanitized with DOMPurify above -->
 		<div class="richtext md-view" bind:this={mdViewEl}>{@html rendered}</div>
 	{:else}
-		<div class="richtext md-view muted">
-			{canEdit ? 'Empty note — tap Edit to write.' : 'Empty note.'}
-		</div>
+		{#if canEdit}
+			<button class="richtext md-view muted empty-cta" onclick={startWriting}>Empty note — tap to write.</button>
+		{:else}
+			<div class="richtext md-view muted">Empty note.</div>
+		{/if}
 	{/if}
 
 	<div class="section-title"><span class="emo">💬</span> Comments</div>
@@ -972,8 +1116,11 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		<textarea
 			class="input"
 			rows="3"
-			placeholder="Write a comment…"
+			placeholder="Write a comment…  (⌘↵ to post)"
 			bind:value={commentText}
+			onkeydown={(e) => {
+				if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.currentTarget.form.requestSubmit(); }
+			}}
 		></textarea>
 		<div class="composer-row">
 			<input type="file" multiple bind:files={commentFiles} />
@@ -982,9 +1129,14 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 			</button>
 		</div>
 	</form>
-	{#if error}<p class="error-text">{error}</p>{/if}
 {:else}
-	<p class="muted" style="margin-top:40px;">Loading…</p>
+	<div class="loading" aria-busy="true" aria-label="Loading note">
+		<Skeleton h="2rem" w="35%" />
+		<div style="margin-top:28px"><Skeleton h="2.2rem" w="60%" /></div>
+		{#each ['92%', '85%', '70%', '88%'] as w}
+			<div style="margin-top:14px"><Skeleton h="0.95rem" {w} /></div>
+		{/each}
+	</div>
 {/if}
 
 <FileViewer
@@ -1130,10 +1282,47 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		display: flex;
 		align-items: center;
 		gap: 8px;
+		flex-wrap: wrap;
 		margin-bottom: 8px;
 	}
 	.edit-toggle .spacer {
 		flex: 1;
+	}
+	.tabs {
+		display: inline-flex;
+		margin-left: 6px;
+		padding: 2px;
+		border-radius: 8px;
+		background: var(--surface-2);
+	}
+	.tabs button {
+		padding: 3px 10px;
+		border-radius: 6px;
+		font-size: 0.8rem;
+		color: var(--text-dim);
+	}
+	.tabs button.active {
+		background: var(--surface);
+		color: var(--text);
+		box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+	}
+	.empty-cta {
+		display: block;
+		width: 100%;
+		text-align: left;
+		cursor: text;
+	}
+	.loading {
+		margin-top: 18px;
+	}
+	/* gfm task lists: drop the bullet, keep the box */
+	.md-view :global(li:has(> input[type='checkbox'])) {
+		list-style: none;
+		margin-left: -1.2em;
+	}
+	.md-view :global(input[type='checkbox']) {
+		margin-right: 6px;
+		cursor: pointer;
 	}
 	.tb-color {
 		position: relative;
@@ -1160,6 +1349,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 	.md-input {
 		width: 100%;
 		min-height: 220px;
+		field-sizing: content; /* grow with the text; unsupported browsers keep manual resize */
 		font-family: ui-monospace, 'SF Mono', Menlo, monospace;
 		font-size: 0.9rem;
 		line-height: 1.55;
