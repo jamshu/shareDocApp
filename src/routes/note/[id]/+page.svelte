@@ -8,6 +8,7 @@
 	import ConfirmButton from '$lib/components/ConfirmButton.svelte';
 	import FileViewer from '$lib/components/FileViewer.svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
+	import Modal from '$lib/components/Modal.svelte';
 	import { toast } from '$lib/toast.js';
 	import { downloadBlob } from '$lib/download.js';
 	import { toggleWrap, toggleLinePrefix, indentLines, continueList, toggleTask, isUrl } from '$lib/md-edit.js';
@@ -647,6 +648,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		else if (insert) applyMd({ text: src.slice(0, s) + insert + src.slice(e), start: s + insert.length, end: s + insert.length });
 	}
 
+	const CODE_BLOCK = { wrap: ['\n```\n', '\n```\n'] };
 	const MD_KEYS = {
 		b: { wrap: ['**', '**'] },
 		i: { wrap: ['*', '*'] },
@@ -662,7 +664,8 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		if (ev.metaKey || ev.ctrlKey) {
 			const k = ev.key.toLowerCase();
 			if (k === 'k') { ev.preventDefault(); addLink(); return; }
-			const t = MD_KEYS[k];
+			// ⌘⇧X: plain ⌘X is cut, so code block only fires with Shift
+			const t = ev.shiftKey && k === 'x' ? CODE_BLOCK : MD_KEYS[k];
 			if (t) { ev.preventDefault(); insertMd(t); }
 			return;
 		}
@@ -704,6 +707,23 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 	// shortcut prefix shown in toolbar hover tips
 	const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
 
+	let showKeys = $state(false);
+	// [action, keys] for the shortcuts modal
+	const SHORTCUTS = [
+		['Bold', `${MOD}B`],
+		['Italic', `${MOD}I`],
+		['Inline code', `${MOD}J`],
+		['Code block', `${MOD}⇧X`],
+		['Link', `${MOD}K`],
+		['Numbered list', `${MOD}⇧7`],
+		['Bullet list', `${MOD}⇧8`],
+		['Indent / outdent', 'Tab / ⇧Tab'],
+		['Continue list (empty item ends it)', 'Enter'],
+		['Link from selection', 'Paste URL'],
+		['Title → body', 'Enter'],
+		['Post comment', `${MOD}↵`]
+	];
+
 	const HTML_TOOLBAR = [
 		{ cmd: 'bold', label: 'B', title: 'Bold', key: 'B', style: 'font-weight:700' },
 		{ cmd: 'italic', label: 'I', title: 'Italic', key: 'I', style: 'font-style:italic' },
@@ -742,7 +762,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		{ prefix: '1. ', label: '1.', title: 'Numbered list', key: '⇧7' },
 		{ prefix: '- [ ] ', label: '☐', title: 'Checklist' },
 		{ prefix: '> ', label: '❝', title: 'Quote' },
-		{ wrap: ['\n```\n', '\n```\n'], label: '</>', title: 'Code block' },
+		{ ...CODE_BLOCK, label: '</>', title: 'Code block', key: '⇧X' },
 		{ insert: '\n\n---\n\n', label: '—', title: 'Divider' },
 		{ sep: true },
 		{ link: true, label: '🔗', title: 'Insert link', key: 'K' }
@@ -1035,6 +1055,11 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 					🖊<span class="tip" role="tooltip">Highlight</span><input type="color" value="#fff59d" onchange={(e) => exec('hiliteColor', e.target.value)} />
 				</label>
 			{/if}
+			<span class="tb-sep"></span>
+			<button class="tb-btn" aria-label="Keyboard shortcuts" onmousedown={(e) => e.preventDefault()} onclick={() => (showKeys = true)}>
+				<span>?</span>
+				<span class="tip" role="tooltip">Keyboard shortcuts</span>
+			</button>
 		</div>
 		{#if editorMode === 'md'}
 			<textarea
@@ -1145,6 +1170,17 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 	</div>
 {/if}
 </div>
+
+<Modal bind:open={showKeys} title="Keyboard shortcuts">
+	<table class="keys">
+		<tbody>
+			{#each SHORTCUTS as [action, keys] (action)}
+				<tr><td>{action}</td><td><kbd>{keys}</kbd></td></tr>
+			{/each}
+		</tbody>
+	</table>
+	<p class="muted keys-note">Markdown editor. Rich text supports {MOD}B, {MOD}I, {MOD}U.</p>
+</Modal>
 
 <FileViewer
 	bind:file={viewerAtt}
@@ -1274,6 +1310,32 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
+	}
+	.keys {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 0.9rem;
+	}
+	.keys td {
+		padding: 7px 4px;
+		border-bottom: 1px solid var(--border);
+	}
+	.keys td:last-child {
+		text-align: right;
+		white-space: nowrap;
+	}
+	.keys kbd {
+		padding: 2px 7px;
+		border-radius: 5px;
+		border: 1px solid var(--border);
+		background: var(--surface-2);
+		font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+		font-size: 0.82rem;
+		font-weight: 700;
+	}
+	.keys-note {
+		margin-top: 12px;
+		font-size: 0.8rem;
 	}
 	.note-page {
 		max-width: 860px;
