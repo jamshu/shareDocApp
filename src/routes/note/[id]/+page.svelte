@@ -701,10 +701,13 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		else exec('createLink', url);
 	}
 
+	// shortcut prefix shown in toolbar hover tips
+	const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
+
 	const HTML_TOOLBAR = [
-		{ cmd: 'bold', label: 'B', title: 'Bold', style: 'font-weight:700' },
-		{ cmd: 'italic', label: 'I', title: 'Italic', style: 'font-style:italic' },
-		{ cmd: 'underline', label: 'U', title: 'Underline', style: 'text-decoration:underline' },
+		{ cmd: 'bold', label: 'B', title: 'Bold', key: 'B', style: 'font-weight:700' },
+		{ cmd: 'italic', label: 'I', title: 'Italic', key: 'I', style: 'font-style:italic' },
+		{ cmd: 'underline', label: 'U', title: 'Underline', key: 'U', style: 'text-decoration:underline' },
 		{ cmd: 'strikeThrough', label: 'S', title: 'Strikethrough', style: 'text-decoration:line-through' },
 		{ sep: true },
 		{ cmd: 'formatBlock', value: '<h1>', label: 'H1', title: 'Heading 1' },
@@ -721,31 +724,32 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		{ cmd: 'justifyCenter', label: '↔', title: 'Align center' },
 		{ cmd: 'justifyRight', label: '⇥', title: 'Align right' },
 		{ sep: true },
-		{ link: true, label: '🔗', title: 'Insert link' },
+		{ link: true, label: '🔗', title: 'Insert link' }, // no ⌘K: contenteditable has no handler
 		{ cmd: 'removeFormat', label: '✕', title: 'Clear formatting' }
 	];
 
 	const MD_TOOLBAR = [
-		{ wrap: ['**', '**'], label: 'B', title: 'Bold (⌘B)', style: 'font-weight:700' },
-		{ wrap: ['*', '*'], label: 'I', title: 'Italic (⌘I)', style: 'font-style:italic' },
+		{ wrap: ['**', '**'], label: 'B', title: 'Bold', key: 'B', style: 'font-weight:700' },
+		{ wrap: ['*', '*'], label: 'I', title: 'Italic', key: 'I', style: 'font-style:italic' },
 		{ wrap: ['~~', '~~'], label: 'S', title: 'Strikethrough', style: 'text-decoration:line-through' },
-		{ wrap: ['`', '`'], label: '`x`', title: 'Inline code (⌘J)' },
+		{ wrap: ['`', '`'], label: '`x`', title: 'Inline code', key: 'J' },
 		{ sep: true },
 		{ prefix: '# ', label: 'H1', title: 'Heading 1' },
 		{ prefix: '## ', label: 'H2', title: 'Heading 2' },
 		{ prefix: '### ', label: 'H3', title: 'Heading 3' },
 		{ sep: true },
-		{ prefix: '- ', label: '•', title: 'Bullet list' },
-		{ prefix: '1. ', label: '1.', title: 'Numbered list' },
+		{ prefix: '- ', label: '•', title: 'Bullet list', key: '⇧8' },
+		{ prefix: '1. ', label: '1.', title: 'Numbered list', key: '⇧7' },
 		{ prefix: '- [ ] ', label: '☐', title: 'Checklist' },
 		{ prefix: '> ', label: '❝', title: 'Quote' },
 		{ wrap: ['\n```\n', '\n```\n'], label: '</>', title: 'Code block' },
 		{ insert: '\n\n---\n\n', label: '—', title: 'Divider' },
 		{ sep: true },
-		{ link: true, label: '🔗', title: 'Insert link (⌘K)' }
+		{ link: true, label: '🔗', title: 'Insert link', key: 'K' }
 	];
 </script>
 
+<div class="note-page">
 {#if error && !note}
 	<p class="error-text" style="margin-top:40px;">{error}</p>
 	<a href="{base}/" class="btn" style="margin-top:12px;">← Back to notes</a>
@@ -1013,20 +1017,22 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 				{:else}
 					<button
 						class="tb-btn"
-						title={t.title}
-						style={t.style || ''}
+						aria-label={t.title}
 						onmousedown={(e) => e.preventDefault()}
 						onclick={() => (t.link ? addLink() : editorMode === 'md' ? insertMd(t) : exec(t.cmd, t.value))}
-					>{t.label}</button>
+					>
+						<span style={t.style || ''}>{t.label}</span>
+						<span class="tip" role="tooltip">{t.title}{#if t.key} <kbd>{MOD}{t.key}</kbd>{/if}</span>
+					</button>
 				{/if}
 			{/each}
 			{#if editorMode === 'html'}
 				<span class="tb-sep"></span>
-				<label class="tb-color" title="Text color">
-					A<input type="color" onchange={(e) => exec('foreColor', e.target.value)} />
+				<label class="tb-color tb-btn" aria-label="Text color">
+					A<span class="tip" role="tooltip">Text color</span><input type="color" onchange={(e) => exec('foreColor', e.target.value)} />
 				</label>
-				<label class="tb-color" title="Highlight">
-					🖊<input type="color" value="#fff59d" onchange={(e) => exec('hiliteColor', e.target.value)} />
+				<label class="tb-color tb-btn" aria-label="Highlight">
+					🖊<span class="tip" role="tooltip">Highlight</span><input type="color" value="#fff59d" onchange={(e) => exec('hiliteColor', e.target.value)} />
 				</label>
 			{/if}
 		</div>
@@ -1138,6 +1144,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		{/each}
 	</div>
 {/if}
+</div>
 
 <FileViewer
 	bind:file={viewerAtt}
@@ -1267,6 +1274,51 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
+	}
+	.note-page {
+		max-width: 860px;
+		margin: 0 auto;
+	}
+	.tb-btn {
+		position: relative;
+	}
+	/* hover tip: name + shortcut, below the button so the sticky toolbar never clips it */
+	.tip {
+		position: absolute;
+		top: calc(100% + 6px);
+		left: 50%;
+		transform: translateX(-50%);
+		z-index: 10;
+		padding: 4px 8px;
+		border-radius: 6px;
+		background: var(--text);
+		color: var(--bg);
+		font-size: 0.75rem;
+		font-weight: 600;
+		font-style: normal;
+		text-decoration: none;
+		white-space: nowrap;
+		pointer-events: none;
+		opacity: 0;
+		transition: opacity 0.12s;
+	}
+	.tb-btn:hover .tip,
+	.tb-btn:focus-visible .tip {
+		opacity: 1;
+	}
+	.tip kbd {
+		margin-left: 4px;
+		padding: 1px 5px;
+		border-radius: 4px;
+		border: 1px solid color-mix(in srgb, var(--bg) 35%, transparent);
+		background: color-mix(in srgb, var(--bg) 18%, transparent);
+		font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+		font-weight: 700;
+	}
+	@media (hover: none) {
+		.tip {
+			display: none;
+		}
 	}
 	.tb-btn:hover {
 		background: var(--surface-2);
@@ -1432,12 +1484,12 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 	   contenteditable editor, which must not get the copy button layout */
 	.md-view :global(pre) {
 		position: relative;
-		padding-right: 64px;
+		padding-top: 36px;
 	}
 	.md-view :global(.code-copy) {
 		position: absolute;
 		top: 6px;
-		right: 6px;
+		left: 6px;
 		padding: 3px 8px;
 		border: 1px solid var(--border);
 		border-radius: var(--radius-sm);
