@@ -652,6 +652,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 	const MD_KEYS = {
 		b: { wrap: ['**', '**'] },
 		i: { wrap: ['*', '*'] },
+		d: CODE_BLOCK, // overrides the browser's bookmark shortcut
 		j: { wrap: ['`', '`'] }, // not E: Chrome extensions (Claude) own ⌘E
 		'&': { prefix: '1. ' }, // Shift+7
 		'*': { prefix: '- ' } // Shift+8
@@ -664,8 +665,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		if (ev.metaKey || ev.ctrlKey) {
 			const k = ev.key.toLowerCase();
 			if (k === 'k') { ev.preventDefault(); addLink(); return; }
-			// ⌘⇧X: plain ⌘X is cut, so code block only fires with Shift
-			const t = ev.shiftKey && k === 'x' ? CODE_BLOCK : MD_KEYS[k];
+			const t = MD_KEYS[k];
 			if (t) { ev.preventDefault(); insertMd(t); }
 			return;
 		}
@@ -713,7 +713,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		['Bold', `${MOD}B`],
 		['Italic', `${MOD}I`],
 		['Inline code', `${MOD}J`],
-		['Code block', `${MOD}⇧X`],
+		['Code block', `${MOD}D`],
 		['Link', `${MOD}K`],
 		['Numbered list', `${MOD}⇧7`],
 		['Bullet list', `${MOD}⇧8`],
@@ -738,7 +738,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		{ cmd: 'insertUnorderedList', label: '•', title: 'Bullet list' },
 		{ cmd: 'insertOrderedList', label: '1.', title: 'Numbered list' },
 		{ cmd: 'formatBlock', value: '<blockquote>', label: '❝', title: 'Quote' },
-		{ cmd: 'formatBlock', value: '<pre>', label: '</>', title: 'Code block' },
+		{ cmd: 'formatBlock', value: '<pre>', label: '</>', title: 'Code block', key: 'D' },
 		{ sep: true },
 		{ cmd: 'justifyLeft', label: '⇤', title: 'Align left' },
 		{ cmd: 'justifyCenter', label: '↔', title: 'Align center' },
@@ -762,7 +762,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		{ prefix: '1. ', label: '1.', title: 'Numbered list', key: '⇧7' },
 		{ prefix: '- [ ] ', label: '☐', title: 'Checklist' },
 		{ prefix: '> ', label: '❝', title: 'Quote' },
-		{ ...CODE_BLOCK, label: '</>', title: 'Code block', key: '⇧X' },
+		{ ...CODE_BLOCK, label: '</>', title: 'Code block', key: 'D' },
 		{ insert: '\n\n---\n\n', label: '—', title: 'Divider' },
 		{ sep: true },
 		{ link: true, label: '🔗', title: 'Insert link', key: 'K' }
@@ -1076,8 +1076,14 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 				class="richtext"
 				bind:this={bodyEl}
 				contenteditable="true"
+				role="textbox"
+				aria-multiline="true"
+				tabindex="0"
 				data-placeholder="Write your note…"
 				oninput={() => { src = bodyEl.innerHTML; saveBody(); }}
+				onkeydown={(e) => {
+					if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'd') { e.preventDefault(); exec('formatBlock', '<pre>'); }
+				}}
 			></div>
 		{/if}
 	{:else if src.trim()}
@@ -1179,7 +1185,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 			{/each}
 		</tbody>
 	</table>
-	<p class="muted keys-note">Markdown editor. Rich text supports {MOD}B, {MOD}I, {MOD}U.</p>
+	<p class="muted keys-note">Markdown editor. Rich text supports {MOD}B, {MOD}I, {MOD}U, {MOD}D.</p>
 </Modal>
 
 <FileViewer
