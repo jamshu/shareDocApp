@@ -652,8 +652,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 	const MD_KEYS = {
 		b: { wrap: ['**', '**'] },
 		i: { wrap: ['*', '*'] },
-		d: CODE_BLOCK, // overrides the browser's bookmark shortcut
-		j: { wrap: ['`', '`'] }, // not E: Chrome extensions (Claude) own ⌘E
+		j: CODE_BLOCK,
 		'&': { prefix: '1. ' }, // Shift+7
 		'*': { prefix: '- ' } // Shift+8
 	};
@@ -712,8 +711,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 	const SHORTCUTS = [
 		['Bold', `${MOD}B`],
 		['Italic', `${MOD}I`],
-		['Inline code', `${MOD}J`],
-		['Code block', `${MOD}D`],
+		['Code block', `${MOD}J`],
 		['Link', `${MOD}K`],
 		['Numbered list', `${MOD}⇧7`],
 		['Bullet list', `${MOD}⇧8`],
@@ -738,7 +736,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		{ cmd: 'insertUnorderedList', label: '•', title: 'Bullet list' },
 		{ cmd: 'insertOrderedList', label: '1.', title: 'Numbered list' },
 		{ cmd: 'formatBlock', value: '<blockquote>', label: '❝', title: 'Quote' },
-		{ cmd: 'formatBlock', value: '<pre>', label: '</>', title: 'Code block', key: 'D' },
+		{ cmd: 'formatBlock', value: '<pre>', label: '</>', title: 'Code block', key: 'J' },
 		{ sep: true },
 		{ cmd: 'justifyLeft', label: '⇤', title: 'Align left' },
 		{ cmd: 'justifyCenter', label: '↔', title: 'Align center' },
@@ -752,7 +750,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		{ wrap: ['**', '**'], label: 'B', title: 'Bold', key: 'B', style: 'font-weight:700' },
 		{ wrap: ['*', '*'], label: 'I', title: 'Italic', key: 'I', style: 'font-style:italic' },
 		{ wrap: ['~~', '~~'], label: 'S', title: 'Strikethrough', style: 'text-decoration:line-through' },
-		{ wrap: ['`', '`'], label: '`x`', title: 'Inline code', key: 'J' },
+		{ wrap: ['`', '`'], label: '`x`', title: 'Inline code' },
 		{ sep: true },
 		{ prefix: '# ', label: 'H1', title: 'Heading 1' },
 		{ prefix: '## ', label: 'H2', title: 'Heading 2' },
@@ -762,7 +760,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 		{ prefix: '1. ', label: '1.', title: 'Numbered list', key: '⇧7' },
 		{ prefix: '- [ ] ', label: '☐', title: 'Checklist' },
 		{ prefix: '> ', label: '❝', title: 'Quote' },
-		{ ...CODE_BLOCK, label: '</>', title: 'Code block', key: 'D' },
+		{ ...CODE_BLOCK, label: '</>', title: 'Code block', key: 'J' },
 		{ insert: '\n\n---\n\n', label: '—', title: 'Divider' },
 		{ sep: true },
 		{ link: true, label: '🔗', title: 'Insert link', key: 'K' }
@@ -1082,7 +1080,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 				data-placeholder="Write your note…"
 				oninput={() => { src = bodyEl.innerHTML; saveBody(); }}
 				onkeydown={(e) => {
-					if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'd') { e.preventDefault(); exec('formatBlock', '<pre>'); }
+					if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') { e.preventDefault(); exec('formatBlock', '<pre>'); }
 				}}
 			></div>
 		{/if}
@@ -1185,7 +1183,7 @@ hr{border:none;border-top:1px solid #eee;margin:24px 0}
 			{/each}
 		</tbody>
 	</table>
-	<p class="muted keys-note">Markdown editor. Rich text supports {MOD}B, {MOD}I, {MOD}U, {MOD}D.</p>
+	<p class="muted keys-note">Markdown editor. Rich text supports {MOD}B, {MOD}I, {MOD}U, {MOD}J.</p>
 </Modal>
 
 <FileViewer
